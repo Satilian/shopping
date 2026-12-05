@@ -17,8 +17,9 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET' || url.origin !== self.location.origin) return;
-  if (event.request.mode === 'navigate' && pages.includes(url.pathname)) {
-    event.respondWith(fetch(event.request).catch(async () => (await caches.match(url.pathname, { cacheName })) ?? Response.error()));
+  const cachedPage = pages.includes(url.pathname) ? url.pathname : /^\/categories\/[^/]+\/?$/.test(url.pathname) ? '/' : null;
+  if (event.request.mode === 'navigate' && cachedPage) {
+    event.respondWith(fetch(event.request).catch(async () => (await caches.match(cachedPage, { cacheName })) ?? Response.error()));
   } else if (assets.includes(url.pathname)) {
     event.respondWith(caches.match(url.pathname, { cacheName }).then((cached) => cached ?? fetch(event.request)));
   }

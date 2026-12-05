@@ -28,23 +28,8 @@ li {
   gap: 0.75rem;
 }
 
-nav {
-  margin-bottom: 1.25rem;
-}
-
-nav a {
-  color: #315940;
-  text-decoration: none;
-  padding: 0.65rem 0.8rem;
-  border-radius: 0.65rem;
-}
-
-nav [aria-current='page'] {
-  color: #fff;
-  background: #315940;
-}
-
-form input {
+form input,
+.invitation-link input {
   flex: 1;
   min-width: 0;
   min-height: 2.6rem;
@@ -93,21 +78,191 @@ li label {
   min-height: 2.75rem;
 }
 
-.remove {
-  min-height: 2.75rem;
+.empty {
+  color: #536657;
+}
+
+.shopping-page {
+  padding-top: 0;
+  padding-bottom: calc(9rem + env(safe-area-inset-bottom));
+}
+
+.shopping-heading {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  padding-block: calc(1.5rem + env(safe-area-inset-top)) 0.5rem;
+  background: #f6f8f4;
+}
+
+.shopping-heading h1 {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.item-menu-trigger {
+  flex: none;
   min-width: 2.75rem;
+  min-height: 2.75rem;
   border: 0;
-  border-radius: 0.5rem;
+  border-radius: 0.65rem;
   background: transparent;
-  color: #7d362f;
+  color: #315940;
+  font: inherit;
+  font-size: 1.4rem;
+  cursor: pointer;
+}
+
+.item-menu-trigger:hover {
+  background: #e4ede3;
+}
+
+.list-menu-trigger,
+.sheet-close {
+  flex: none;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  border: 0;
+  border-radius: 0.65rem;
+  background: #e4ede3;
+  color: #315940;
+  font: inherit;
+  font-size: 1.4rem;
+  cursor: pointer;
+}
+
+.category-pages {
+  display: flex;
+  align-items: flex-start;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
+}
+
+.category-page {
+  box-sizing: border-box;
+  flex: 0 0 100%;
+  min-width: 0;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+}
+
+.category-tabs {
+  position: fixed;
+  z-index: 1;
+  inset: auto 0 0;
+  box-sizing: border-box;
+  max-width: 40rem;
+  margin-inline: auto;
+  gap: 0.5rem;
+  padding: 0.5rem 1rem calc(0.5rem + env(safe-area-inset-bottom));
+  border-top: 1px solid #d5ded2;
+  background: #f6f8f4;
+}
+
+.category-tabs button[aria-pressed],
+.list-menu button {
+  min-height: 2.75rem;
+  border: 0;
+  border-radius: 0.65rem;
+  background: transparent;
+  color: #315940;
   font: inherit;
   cursor: pointer;
 }
 
-.remove:hover {
-  background: #faefed;
+.category-tabs button[aria-pressed] {
+  flex: 1;
 }
 
-.empty {
-  color: #536657;
+.category-tabs button[aria-pressed='true'],
+.add-item-trigger {
+  color: #fff;
+  background: #315940;
+}
+
+.add-item-trigger {
+  position: fixed;
+  z-index: 1;
+  right: max(1rem, calc((100% - 38rem) / 2));
+  bottom: calc(4.5rem + env(safe-area-inset-bottom));
+  display: grid;
+  place-items: center;
+  width: 3.5rem;
+  height: 3.5rem;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+  box-shadow: 0 0.25rem 0.75rem #20282333;
+}
+
+.add-item-trigger::before {
+  content: '';
+  width: 1.25rem;
+  height: 1.25rem;
+  background:
+    linear-gradient(currentColor, currentColor) center / 100% 2px no-repeat,
+    linear-gradient(currentColor, currentColor) center / 2px 100% no-repeat;
+}
+
+.bottom-sheet {
+  position: fixed;
+  inset: auto 0 0;
+  box-sizing: border-box;
+  width: min(100%, 40rem);
+  max-width: none;
+  max-height: 85dvh;
+  margin: 0 auto;
+  padding: 0;
+  border: 0;
+  border-radius: 1rem 1rem 0 0;
+  background: white;
+  color: inherit;
+}
+
+.bottom-sheet::backdrop {
+  background: #20282380;
+}
+
+.bottom-sheet-content {
+  padding: 1rem 1rem calc(1rem + env(safe-area-inset-bottom));
+}
+
+.bottom-sheet-content header {
+  margin-bottom: 0.75rem;
+}
+
+.list-menu {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.list-menu button {
+  padding-inline: 0.75rem;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.list-menu button:hover,
+.list-menu button[aria-current] {
+  background: #e4ede3;
+}
+
+.invitation-link input {
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.invitation-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.invitation-actions button {
+  background: #f6f8f4;
+  text-align: center;
 }

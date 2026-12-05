@@ -1,7 +1,5 @@
-import { Button } from '@satilian/ui-kit/button';
-import { Checkbox } from '@satilian/ui-kit/checkbox';
-import { useSyncExternalStore, type FormEvent } from 'react';
-import { Link } from '@satilian/router';
+import { useState, useSyncExternalStore } from 'react';
+import { CategoryList } from './category-list';
 
 interface Item {
   id: string;
@@ -51,116 +49,78 @@ function updateGroup(id: string, change: (group: Group) => Group) {
   update((groups) => groups.map((group) => (group.id === id ? change(group) : group)));
 }
 
-export function AddForm({ label, onAdd }: { label: string; onAdd: (name: string) => void | Promise<boolean> }) {
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const name = String(new FormData(form).get('name') ?? '').trim();
-    if (!name) return;
-    if ((await onAdd(name)) !== false && new FormData(form).get('name')?.toString().trim() === name) {
-      form.reset();
+export function ShoppingList({ shoppingOnly = false }: { shoppingOnly?: boolean }) {
+  const groups = useSyncExternalStore(subscribe, getSnapshot, () => empty);
+  const [error, setError] = useState('');
+
+  function change(action: () => void): boolean {
+    setError('');
+    try {
+      action();
+      return true;
+    } catch {
+      setError('Не удалось сохранить список на устройстве.');
+      return false;
     }
   }
 
   return (
-    <form onSubmit={submit}>
-      <input type="text" name="name" aria-label={label} placeholder={label} maxLength={100} required />
-      <Button type="submit">Добавить</Button>
-    </form>
-  );
-}
-
-export function ShoppingList({ shoppingOnly = false }: { shoppingOnly?: boolean }) {
-  const groups = useSyncExternalStore(subscribe, getSnapshot, () => empty);
-  const count = groups.reduce((total, group) => total + group.items.filter((item) => item.needed).length, 0);
-  const visibleGroups = shoppingOnly ? groups.filter((group) => group.items.some((item) => item.needed)) : groups;
-
-  return (
-    <main>
-      <h1>Список покупок</h1>
-      <nav aria-label="Режим списка">
-        <Link to="/" aria-current={shoppingOnly ? undefined : 'page'}>
-          Все товары
-        </Link>
-        <Link to="/shopping" aria-current={shoppingOnly ? 'page' : undefined}>
-          Купить · {count}
-        </Link>
-      </nav>
-      {!shoppingOnly && (
-        <AddForm
-          label="Название группы"
-          onAdd={(name) => update((current) => [...current, { id: crypto.randomUUID(), name, items: [] }])}
-        />
-      )}
-      {visibleGroups.length === 0 && (
-        <p className="empty">{shoppingOnly ? 'Пока ничего не отмечено.' : 'Добавьте первую группу.'}</p>
-      )}
-      {visibleGroups.map((group) => (
-        <section key={group.id} aria-labelledby={group.id}>
-          <header>
-            <h2 id={group.id}>{group.name}</h2>
-            {!shoppingOnly && (
-              <button
-                type="button"
-                className="remove"
-                aria-label={`Удалить группу «${group.name}»`}
-                onClick={() => {
-                  if (window.confirm(`Удалить группу «${group.name}» и её товары?`)) {
-                    update((current) => current.filter((entry) => entry.id !== group.id));
-                  }
-                }}
-              >
-                Удалить группу
-              </button>
-            )}
-          </header>
-          <ul>
-            {group.items
-              .filter((item) => !shoppingOnly || item.needed)
-              .map((item) => (
-                <li key={item.id}>
-                  <Checkbox
-                    label={item.name}
-                    checked={item.needed}
-                    onChange={(event) => {
-                      const needed = event.currentTarget.checked;
-                      updateGroup(group.id, (current) => ({
-                        ...current,
-                        items: current.items.map((entry) => (entry.id === item.id ? { ...entry, needed } : entry)),
-                      }));
-                    }}
-                  />
-                  {!shoppingOnly && (
-                    <button
-                      type="button"
-                      className="remove"
-                      aria-label={`Удалить товар «${item.name}»`}
-                      onClick={() =>
-                        updateGroup(group.id, (current) => ({
-                          ...current,
-                          items: current.items.filter((entry) => entry.id !== item.id),
-                        }))
-                      }
-                    >
-                      ×
-                    </button>
-                  )}
-                </li>
-              ))}
-          </ul>
-          {!shoppingOnly && (
-            <AddForm
-              label="Название товара"
-              onAdd={(name) =>
-                updateGroup(group.id, (current) => ({
-                  ...current,
-                  items: [...current.items, { id: crypto.randomUUID(), name, needed: false }],
-                }))
-              }
-            />
-          )}
-        </section>
-      ))}
-    </main>
+    <CategoryList
+      groups={groups}
+      shoppingOnly={shoppingOnly}
+      error={error}
+      onAddCategory={(name) =>
+        change(() => update((current) => [...current, { id: crypto.randomUUID(), name, items: [] }]))
+      }
+      onRenameCategory={(group, name) => change(() => updateGroup(group.id, (current) => ({ ...current, name })))}
+      onAddItem={(group, name) =>
+        change(() =>
+          updateGroup(group.id, (current) => ({
+            ...current,
+            items: [...current.items, { id: crypto.randomUUID(), name, needed: false }],
+          })),
+        )
+      }
+      onToggleItem={(group, item, needed) =>
+        change(() =>
+          updateGroup(group.id, (current) => ({
+            ...current,
+            items: current.items.map((entry) => (entry.id === item.id ? { ...entry, needed } : entry)),
+          })),
+        )
+      }
+      onRenameItem={(group, item, name) =>
+        change(() =>
+          updateGroup(group.id, (current) => ({
+            ...current,
+            items: current.items.map((entry) => (entry.id === item.id ? { ...entry, name } : entry)),
+          })),
+        )
+      }
+      onMoveItem={(group, item, targetGroup) =>
+        change(() =>
+          update((current) => {
+            const source = current.find((entry) => entry.id === group.id);
+            const target = current.find((entry) => entry.id === targetGroup.id);
+            const moving = source?.items.find((entry) => entry.id === item.id);
+            if (!moving || !target) throw new Error('Товар или категория больше недоступны.');
+            return current.map((entry) => {
+              if (entry === target) return { ...entry, items: [...entry.items, moving] };
+              if (entry === source) return { ...entry, items: entry.items.filter((product) => product.id !== item.id) };
+              return entry;
+            });
+          }),
+        )
+      }
+      onRemoveItem={(group, item) =>
+        change(() =>
+          updateGroup(group.id, (current) => ({
+            ...current,
+            items: current.items.filter((entry) => entry.id !== item.id),
+          })),
+        )
+      }
+      onRemoveCategory={(group) => change(() => update((current) => current.filter((entry) => entry.id !== group.id)))}
+    />
   );
 }

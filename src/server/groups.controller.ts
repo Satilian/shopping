@@ -17,6 +17,8 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import { AuthService } from './auth.controller';
 import { DatabaseService } from './database.service';
 
+const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
 function nameFrom(body: unknown): string {
   const name =
     body && typeof body === 'object' && 'name' in body && typeof body.name === 'string' ? body.name.trim() : '';
@@ -43,7 +45,7 @@ export class GroupsController {
         typeof group !== 'object' ||
         !('id' in group) ||
         typeof group.id !== 'string' ||
-        !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(group.id) ||
+        !uuidPattern.test(group.id) ||
         !('items' in group) ||
         !Array.isArray(group.items)
       ) {
@@ -106,6 +108,22 @@ export class GroupsController {
     return result.rows[0];
   }
 
+  @Patch(':groupId')
+  @HttpCode(204)
+  async rename(
+    @Req() request: FastifyRequest,
+    @Param('groupId', ParseUUIDPipe) groupId: string,
+    @Body() body: unknown,
+  ): Promise<void> {
+    this.auth.assertOrigin(request);
+    const user = await this.auth.user(request);
+    const result = await this.db.connection.query(
+      'UPDATE shopping_groups SET name = $3 WHERE id = $1 AND owner_id = $2',
+      [groupId, user.id, nameFrom(body)],
+    );
+    if (!result.rowCount) throw new NotFoundException();
+  }
+
   @Delete(':groupId')
   @HttpCode(204)
   async remove(@Req() request: FastifyRequest, @Param('groupId', ParseUUIDPipe) groupId: string) {
@@ -138,7 +156,7 @@ export class GroupsController {
 
   @Patch(':groupId/items/:itemId')
   @HttpCode(204)
-  async markItem(
+  async updateItem(
     @Req() request: FastifyRequest,
     @Param('groupId', ParseUUIDPipe) groupId: string,
     @Param('itemId', ParseUUIDPipe) itemId: string,
@@ -146,13 +164,24 @@ export class GroupsController {
   ) {
     this.auth.assertOrigin(request);
     const user = await this.auth.user(request);
-    if (!body || typeof body !== 'object' || !('needed' in body) || typeof body.needed !== 'boolean') {
-      throw new BadRequestException('Invalid needed value');
+    if (!body || typeof body !== 'object' || !('needed' in body || 'name' in body || 'targetGroupId' in body)) {
+      throw new BadRequestException('No item changes supplied');
     }
+    const needed = 'needed' in body ? body.needed : null;
+    if ('needed' in body && typeof needed !== 'boolean') throw new BadRequestException('Invalid needed value');
+    const name = 'name' in body ? nameFrom(body) : null;
+    const targetGroupId = 'targetGroupId' in body ? body.targetGroupId : groupId;
+    if (typeof targetGroupId !== 'string' || !uuidPattern.test(targetGroupId)) {
+      throw new BadRequestException('Invalid target group');
+    }
+
     const result = await this.db.connection.query(
-      `UPDATE shopping_items i SET needed = $4 FROM group_members m
-       WHERE i.id = $1 AND i.group_id = $2 AND m.group_id = i.group_id AND m.user_id = $3`,
-      [itemId, groupId, user.id, body.needed],
+      `UPDATE shopping_items i
+       SET needed = COALESCE($4, i.needed), name = COALESCE($5, i.name), group_id = $6
+       FROM group_members source, group_members target
+       WHERE i.id = $1 AND i.group_id = $2 AND source.group_id = i.group_id AND source.user_id = $3
+         AND target.group_id = $6 AND target.user_id = $3`,
+      [itemId, groupId, user.id, needed, name, targetGroupId],
     );
     if (!result.rowCount) throw new NotFoundException();
   }

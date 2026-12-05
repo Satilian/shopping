@@ -9,7 +9,7 @@ const { render }: typeof import('../render') = createRequire(__filename)('../../
 
 @Controller()
 export class AppController {
-  @Get(['/', '/shopping'])
+  @Get(['/', '/shopping', '/categories/:categoryId'])
   @Header('Content-Type', 'text/html; charset=utf-8')
   index(@Req() request: FastifyRequest): string {
     return template.replace('<div id="root"></div>', () => `<div id="root">${render(request.url.split('?')[0])}</div>`);

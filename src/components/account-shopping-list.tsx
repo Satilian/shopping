@@ -1,7 +1,7 @@
-import { Link } from '@satilian/router';
-import { Checkbox } from '@satilian/ui-kit/checkbox';
-import { useEffect, useState } from 'react';
-import { AddForm, ShoppingList, storageKey } from './shopping-list';
+import { useRouter } from '@satilian/router';
+import { useEffect, useRef, useState } from 'react';
+import { CategoryList } from './category-list';
+import { ShoppingList, storageKey } from './shopping-list';
 
 interface Account {
   id: string;
@@ -32,6 +32,7 @@ async function request<T>(path: string, method = 'GET', body?: object, signal?: 
 }
 
 export function AccountShoppingList({ shoppingOnly = false }: { shoppingOnly?: boolean }) {
+  const { navigate, pathname } = useRouter();
   const [account, setAccount] = useState<Account | 'local' | null>();
   const [error, setError] = useState('');
 
@@ -49,6 +50,11 @@ export function AccountShoppingList({ shoppingOnly = false }: { shoppingOnly?: b
         const session: Account | { mode: 'local' } = await response.json();
         if ('mode' in session) localStorage.setItem('shopping-list:local-mode', '1');
         else localStorage.removeItem('shopping-list:local-mode');
+        const returnPath = sessionStorage.getItem('shopping-list:login-category');
+        if (returnPath && /^\/categories\/[^/?#]+$/.test(returnPath)) {
+          sessionStorage.removeItem('shopping-list:login-category');
+          await navigate(returnPath, { replace: true, scrollToTop: false });
+        }
         setAccount('mode' in session ? 'local' : session);
       } catch {
         if (controller.signal.aborted) return;
@@ -62,7 +68,7 @@ export function AccountShoppingList({ shoppingOnly = false }: { shoppingOnly?: b
     }
     void load();
     return () => controller.abort();
-  }, []);
+  }, [navigate]);
 
   if (account === 'local') return <ShoppingList shoppingOnly={shoppingOnly} />;
   if (account) {
@@ -77,6 +83,8 @@ export function AccountShoppingList({ shoppingOnly = false }: { shoppingOnly?: b
           onClick={() => {
             const token = new URLSearchParams(location.hash.slice(1)).get('invite');
             if (token) sessionStorage.setItem('shopping-list:invite', token);
+            if (pathname.startsWith('/categories/')) sessionStorage.setItem('shopping-list:login-category', pathname);
+            else sessionStorage.removeItem('shopping-list:login-category');
           }}
         >
           Войти через Keycloak
@@ -145,135 +153,97 @@ function SharedList({
     }
   }
 
-  const count = groups.reduce((total, group) => total + group.items.filter((item) => item.needed).length, 0);
-
   return (
-    <main>
-      <h1>Список покупок</h1>
-      <p>
-        {account.name}{' '}
-        <button
-          type="button"
-          onClick={() =>
-            void act(async () => {
-              await request('auth/logout', 'POST');
-              onLogout();
-            })
-          }
-        >
-          Выйти
-        </button>
-      </p>
-      <nav aria-label="Режим списка">
-        <Link to="/" aria-current={shoppingOnly ? undefined : 'page'}>
-          Все товары
-        </Link>
-        <Link to="/shopping" aria-current={shoppingOnly ? 'page' : undefined}>
-          Купить · {count}
-        </Link>
-      </nav>
-      {error && <p role="alert">{error}</p>}
-      {canImport && !shoppingOnly && (
-        <button
-          type="button"
-          onClick={() =>
-            void act(async () => {
-              const raw = localStorage.getItem(storageKey);
-              if (!raw) return;
-              const groups: unknown = JSON.parse(raw);
-              if (!Array.isArray(groups)) throw new Error('Локальный список повреждён.');
-              await request('groups/import', 'POST', groups);
-              localStorage.setItem(importKey, '1');
-              setCanImport(false);
-            })
-          }
-        >
-          Импортировать локальный список
-        </button>
-      )}
-      {invite && (
-        <button
-          type="button"
-          onClick={() =>
-            void act(async () => {
-              await request(`invitations/${encodeURIComponent(invite)}/accept`, 'POST');
-              sessionStorage.removeItem('shopping-list:invite');
-              history.replaceState(history.state, '', location.pathname + location.search);
-              setInvite(null);
-            })
-          }
-        >
-          Принять приглашение
-        </button>
-      )}
-      {!shoppingOnly && (
-        <AddForm label="Название группы" onAdd={(name) => act(() => request('groups', 'POST', { name }))} />
-      )}
-      {groups.map((group) => {
-        const items = shoppingOnly ? group.items.filter((item) => item.needed) : group.items;
-        if (shoppingOnly && items.length === 0) return null;
-        const path = `groups/${group.id}`;
-        return (
-          <section key={group.id} aria-labelledby={group.id}>
-            <h2 id={group.id}>{group.name}</h2>
-            {!shoppingOnly && group.isOwner && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (window.confirm(`Удалить группу «${group.name}» и её товары?`)) {
-                      void act(() => request(path, 'DELETE'));
-                    }
-                  }}
-                >
-                  Удалить группу
-                </button>
-                <ManageMembers path={path} act={act} />
-              </>
-            )}
-            <ul>
-              {items.map((item) => (
-                <li key={item.id}>
-                  <Checkbox
-                    label={item.name}
-                    checked={item.needed}
-                    onChange={(event) => {
-                      const needed = event.currentTarget.checked;
-                      void act(() => request(`${path}/items/${item.id}`, 'PATCH', { needed }));
-                    }}
-                  />
-                  {!shoppingOnly && (
-                    <button
-                      type="button"
-                      className="remove"
-                      aria-label={`Удалить товар «${item.name}»`}
-                      onClick={() => void act(() => request(`${path}/items/${item.id}`, 'DELETE'))}
-                    >
-                      ×
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
-            {!shoppingOnly && (
-              <AddForm
-                label="Название товара"
-                onAdd={(name) => act(() => request(`${path}/items`, 'POST', { name }))}
-              />
-            )}
-          </section>
-        );
-      })}
-    </main>
+    <CategoryList
+      groups={groups}
+      shoppingOnly={shoppingOnly}
+      error={error}
+      onAddCategory={(name) => act(() => request('groups', 'POST', { name }))}
+      onRenameCategory={(group, name) => act(() => request(`groups/${group.id}`, 'PATCH', { name }))}
+      onAddItem={(group, name) => act(() => request(`groups/${group.id}/items`, 'POST', { name }))}
+      onToggleItem={(group, item, needed) => {
+        void act(() => request(`groups/${group.id}/items/${item.id}`, 'PATCH', { needed }));
+      }}
+      onRenameItem={(group, item, name) => act(() => request(`groups/${group.id}/items/${item.id}`, 'PATCH', { name }))}
+      onMoveItem={(group, item, targetGroup) =>
+        act(() => request(`groups/${group.id}/items/${item.id}`, 'PATCH', { targetGroupId: targetGroup.id }))
+      }
+      onRemoveItem={(group, item) => act(() => request(`groups/${group.id}/items/${item.id}`, 'DELETE'))}
+      onRemoveCategory={(group) => act(() => request(`groups/${group.id}`, 'DELETE'))}
+      canManageCategory={(group) => group.isOwner}
+      renderMembers={(group) => <ManageMembers key={group.id} path={`groups/${group.id}`} act={act} />}
+      menuActions={
+        <>
+          {canImport && (
+            <button
+              type="button"
+              onClick={() =>
+                void act(async () => {
+                  const raw = localStorage.getItem(storageKey);
+                  if (!raw) return;
+                  const groups: unknown = JSON.parse(raw);
+                  if (!Array.isArray(groups)) throw new Error('Локальный список повреждён.');
+                  await request('groups/import', 'POST', groups);
+                  localStorage.setItem(importKey, '1');
+                  setCanImport(false);
+                })
+              }
+            >
+              Импортировать локальный список
+            </button>
+          )}
+          {invite && (
+            <button
+              type="button"
+              onClick={() =>
+                void act(async () => {
+                  await request(`invitations/${encodeURIComponent(invite)}/accept`, 'POST');
+                  sessionStorage.removeItem('shopping-list:invite');
+                  history.replaceState(history.state, '', location.pathname + location.search);
+                  setInvite(null);
+                })
+              }
+            >
+              Принять приглашение
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() =>
+              void act(async () => {
+                await request('auth/logout', 'POST');
+                onLogout();
+              })
+            }
+          >
+            Выйти · {account.name}
+          </button>
+        </>
+      }
+    />
   );
 }
 
 function ManageMembers({ path, act }: { path: string; act: (action: () => Promise<unknown>) => Promise<boolean> }) {
   const [members, setMembers] = useState<Member[]>();
   const [token, setToken] = useState('');
+  const [copyStatus, setCopyStatus] = useState('');
+  const invitationInput = useRef<HTMLInputElement>(null);
+  const invitationUrl = token ? `${location.origin}/#invite=${token}` : '';
+
+  async function copyInvitation() {
+    try {
+      await navigator.clipboard.writeText(invitationUrl);
+      setCopyStatus('Ссылка скопирована.');
+    } catch {
+      invitationInput.current?.focus();
+      invitationInput.current?.select();
+      setCopyStatus('Не удалось скопировать ссылку. Скопируйте выделенный текст вручную.');
+    }
+  }
 
   return (
-    <div>
+    <div className="list-menu">
       <button
         type="button"
         onClick={() =>
@@ -297,20 +267,27 @@ function ManageMembers({ path, act }: { path: string; act: (action: () => Promis
         Создать приглашение
       </button>
       {token && (
-        <p>
-          <input aria-label="Ссылка-приглашение" readOnly value={`${location.origin}/#invite=${token}`} />
-          <button
-            type="button"
-            onClick={() =>
-              void act(async () => {
-                await request(`${path}/invitations/${token}`, 'DELETE');
-                setToken('');
-              })
-            }
-          >
-            Отозвать приглашение
-          </button>
-        </p>
+        <div className="invitation-link">
+          <input ref={invitationInput} aria-label="Ссылка-приглашение" readOnly value={invitationUrl} />
+          <div className="invitation-actions">
+            <button type="button" onClick={() => void copyInvitation()}>
+              Копировать
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                void act(async () => {
+                  await request(`${path}/invitations/${token}`, 'DELETE');
+                  setToken('');
+                  setCopyStatus('');
+                })
+              }
+            >
+              Отозвать
+            </button>
+          </div>
+          {copyStatus && <p role="status">{copyStatus}</p>}
+        </div>
       )}
       {members && (
         <ul>
