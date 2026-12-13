@@ -211,6 +211,19 @@ function SharedList({
             type="button"
             onClick={() =>
               void act(async () => {
+                if (invite) sessionStorage.setItem('shopping-list:invite', invite);
+                await request('auth/logout', 'POST');
+                onLogout();
+                location.replace('/api/auth/login?switch=1');
+              })
+            }
+          >
+            Сменить аккаунт
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              void act(async () => {
                 await request('auth/logout', 'POST');
                 onLogout();
               })

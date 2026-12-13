@@ -4,6 +4,7 @@ import {
   Get,
   Injectable,
   Post,
+  Query,
   Req,
   Res,
   ServiceUnavailableException,
@@ -108,13 +109,14 @@ export class AuthController {
   constructor(private readonly auth: AuthService) {}
 
   @Get('login')
-  async login(@Res() reply: FastifyReply): Promise<void> {
+  async login(@Query('switch') switchAccount: string | undefined, @Res() reply: FastifyReply): Promise<void> {
     const config = await this.auth.configuration();
     const verifier = oidc.randomPKCECodeVerifier();
     const state = oidc.randomState();
     const url = oidc.buildAuthorizationUrl(config, {
       redirect_uri: new URL('/api/auth/callback', this.auth.origin).href,
       scope: 'openid profile',
+      ...(switchAccount === '1' ? { prompt: 'login' } : {}),
       code_challenge: await oidc.calculatePKCECodeChallenge(verifier),
       code_challenge_method: 'S256',
       state,
