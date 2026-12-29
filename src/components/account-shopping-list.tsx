@@ -1,4 +1,9 @@
 import { useRouter } from '@satilian/router';
+import { browserSupportsWebAuthn, startAuthentication, startRegistration } from '@simplewebauthn/browser';
+import type {
+  PublicKeyCredentialCreationOptionsJSON,
+  PublicKeyCredentialRequestOptionsJSON,
+} from '@simplewebauthn/browser';
 import { useEffect, useRef, useState } from 'react';
 import { CategoryList } from './category-list';
 import { ShoppingList, storageKey } from './shopping-list';
@@ -19,8 +24,49 @@ interface Group {
   items: { id: string; name: string; needed: boolean }[];
 }
 
+const sessionExpired = 'shopping-list:session-expired';
+let pendingRefresh: Promise<boolean> | undefined;
+
+function restoreSession(): Promise<boolean> {
+  if (pendingRefresh) return pendingRefresh;
+
+  async function refresh() {
+    const session = await fetch('/api/auth/session');
+    if (session.ok) return true;
+    if (session.status !== 401) throw new Error('Не удалось проверить вход.');
+
+    const response = await fetch('/api/auth/refresh', { method: 'POST' });
+    if (response.status === 401) return false;
+    if (!response.ok) throw new Error('Не удалось восстановить вход.');
+    return true;
+  }
+
+  const operation = navigator.locks
+    ? navigator.locks.request('shopping-list:session', refresh)
+    : refresh();
+  pendingRefresh = operation.finally(() => {
+    pendingRefresh = undefined;
+  });
+  return pendingRefresh;
+}
+
+async function fetchWithSession(path: string, options: RequestInit): Promise<Response> {
+  const response = await fetch(`/api/${path}`, options);
+  if (response.status !== 401) return response;
+  if (path.startsWith('auth/') && path !== 'auth/session' && !path.startsWith('auth/passkeys/register')) {
+    return response;
+  }
+
+  options.signal?.throwIfAborted();
+  const restored = await restoreSession();
+  options.signal?.throwIfAborted();
+  if (restored) return fetch(`/api/${path}`, options);
+  window.dispatchEvent(new Event(sessionExpired));
+  return response;
+}
+
 async function request<T>(path: string, method = 'GET', body?: object, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(`/api/${path}`, {
+  const response = await fetchWithSession(path, {
     method,
     signal,
     headers: body ? { 'Content-Type': 'application/json' } : undefined,
@@ -35,12 +81,15 @@ export function AccountShoppingList({ shoppingOnly = false }: { shoppingOnly?: b
   const { navigate, pathname } = useRouter();
   const [account, setAccount] = useState<Account | 'local' | null>();
   const [error, setError] = useState('');
+  const [signingIn, setSigningIn] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
+    const expire = () => setAccount(null);
+    window.addEventListener(sessionExpired, expire);
     async function load() {
       try {
-        const response = await fetch('/api/auth/session', { signal: controller.signal });
+        const response = await fetchWithSession('auth/session', { signal: controller.signal });
         if (response.status === 401) {
           localStorage.removeItem('shopping-list:local-mode');
           setAccount(null);
@@ -67,8 +116,30 @@ export function AccountShoppingList({ shoppingOnly = false }: { shoppingOnly?: b
       }
     }
     void load();
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      window.removeEventListener(sessionExpired, expire);
+    };
   }, [navigate]);
+
+  async function signInWithPasskey() {
+    setError('');
+    setSigningIn(true);
+    try {
+      const optionsJSON = await request<PublicKeyCredentialRequestOptionsJSON>('auth/passkeys/login/options', 'POST');
+      const credential = await startAuthentication({ optionsJSON });
+      await request('auth/passkeys/login', 'POST', credential);
+      setAccount(await request<Account>('auth/session'));
+    } catch (cause) {
+      setError(
+        cause instanceof Error && cause.name === 'NotAllowedError'
+          ? 'Вход отменён или ключ доступа недоступен.'
+          : 'Не удалось войти по ключу доступа. Попробуйте снова или войдите через Keycloak.',
+      );
+    } finally {
+      setSigningIn(false);
+    }
+  }
 
   if (account === 'local') return <ShoppingList shoppingOnly={shoppingOnly} />;
   if (account) {
@@ -78,17 +149,27 @@ export function AccountShoppingList({ shoppingOnly = false }: { shoppingOnly?: b
     <main>
       <h1>Список покупок</h1>
       {account === null ? (
-        <a
-          href="/api/auth/login"
-          onClick={() => {
-            const token = new URLSearchParams(location.hash.slice(1)).get('invite');
-            if (token) sessionStorage.setItem('shopping-list:invite', token);
-            if (pathname.startsWith('/categories/')) sessionStorage.setItem('shopping-list:login-category', pathname);
-            else sessionStorage.removeItem('shopping-list:login-category');
-          }}
-        >
-          Войти через Keycloak
-        </a>
+        <>
+          {browserSupportsWebAuthn() && (
+            <p>
+              <button type="button" disabled={signingIn} onClick={() => void signInWithPasskey()}>
+                Войти по ключу доступа
+              </button>
+            </p>
+          )}
+          <a
+            href="/api/auth/login"
+            onClick={() => {
+              const token = new URLSearchParams(location.hash.slice(1)).get('invite');
+              if (token) sessionStorage.setItem('shopping-list:invite', token);
+              if (pathname.startsWith('/categories/')) sessionStorage.setItem('shopping-list:login-category', pathname);
+              else sessionStorage.removeItem('shopping-list:login-category');
+            }}
+          >
+            Войти через Keycloak
+          </a>
+          {error && <p role="alert">{error}</p>}
+        </>
       ) : (
         <p>{error || 'Проверяем вход…'}</p>
       )}
@@ -108,6 +189,8 @@ function SharedList({
   const [groups, setGroups] = useState<Group[]>([]);
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
+  const [addingPasskey, setAddingPasskey] = useState(false);
+  const [passkeyAdded, setPasskeyAdded] = useState(false);
   const importKey = `shopping-list:imported:${account.id}`;
   const [canImport, setCanImport] = useState(
     () => !localStorage.getItem(importKey) && Boolean(localStorage.getItem(storageKey)),
@@ -153,6 +236,28 @@ function SharedList({
     }
   }
 
+  async function addPasskey() {
+    setAddingPasskey(true);
+    setError('');
+    try {
+      const optionsJSON = await request<PublicKeyCredentialCreationOptionsJSON>(
+        'auth/passkeys/register/options',
+        'POST',
+      );
+      const credential = await startRegistration({ optionsJSON });
+      await request('auth/passkeys/register', 'POST', credential);
+      setPasskeyAdded(true);
+    } catch (cause) {
+      setError(
+        cause instanceof Error && cause.name === 'InvalidStateError'
+          ? 'Ключ доступа уже сохранён на этом устройстве.'
+          : 'Не удалось добавить ключ доступа. Разблокируйте устройство и попробуйте снова.',
+      );
+    } finally {
+      setAddingPasskey(false);
+    }
+  }
+
   return (
     <CategoryList
       groups={groups}
@@ -174,6 +279,11 @@ function SharedList({
       renderMembers={(group) => <ManageMembers key={group.id} path={`groups/${group.id}`} act={act} />}
       menuActions={
         <>
+          {browserSupportsWebAuthn() && (
+            <button type="button" disabled={addingPasskey || passkeyAdded} onClick={() => void addPasskey()}>
+              {passkeyAdded ? 'Ключ доступа добавлен' : 'Добавить ключ доступа'}
+            </button>
+          )}
           {canImport && (
             <button
               type="button"

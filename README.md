@@ -38,13 +38,15 @@ adb shell am start -a android.intent.action.VIEW -d http://localhost:3000 -p com
 
 Workflow **Build and deploy PWA** запускается при пуше в `main` и доступен для ручного запуска. Он собирает и публикует образ в GHCR и разворачивает Helm-релиз в K3s на `shopping.root.sx`.
 
+Если задан `SHARED_LISTS_SECRET`, Helm запускает Job с миграциями до установки или обновления приложения. Job читает `DATABASE_URL` из этого секрета. Уже применённые миграции пропускаются. При ошибке Helm прерывает выкладку, журнал доступен через `kubectl -n shopping-list logs job/shopping-list-migrations`.
+
 - Variables — `GHCR_USERNAME`, опционально `CLUSTER_ISSUER`.
 - Secrets — `KUBECONFIG`, `GHCR_PAT`.
 - Kubernetes API должен быть доступен из runner. По умолчанию TLS выдаёт Traefik через ACME resolver `myresolver`. Для cert-manager задайте `CLUSTER_ISSUER`, для готового TLS Secret задайте `ingress.tlsSecret` в Helm. DNS домена должен указывать на ingress. HTTP перенаправляется на HTTPS через Traefik Middleware.
 
 ## Общие списки
 
-1. Примените `migrations/001_shared_lists.sql` к базе PostgreSQL через `psql -v ON_ERROR_STOP=1 -f migrations/001_shared_lists.sql`, передав параметры подключения выбранным способом.
+1. Для локального запуска примените миграции командой `node --env-file=.env scripts/migrate.mjs`.
 2. Создайте конфиденциальный OIDC-клиент в Keycloak с Authorization Code Flow и PKCE S256. Зарегистрируйте точный redirect URI `https://shopping.root.sx/api/auth/callback`.
 3. Создайте Kubernetes Secret в namespace `shopping-list` с ключами `DATABASE_URL`, `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` и `PUBLIC_URL`. Для боевого адреса используйте `PUBLIC_URL=https://shopping.root.sx` и `OIDC_ISSUER=https://webmax.root.sx:30081/realms/YOUR_REALM`. Домен Keycloak должен разрешаться и быть доступен по HTTPS из браузера и пода приложения.
 4. Укажите имя этого секрета в переменной GitHub Actions `SHARED_LISTS_SECRET` и запустите workflow.
@@ -58,3 +60,9 @@ OIDC_CA_FILE="C:/certs/keycloak.crt"
 `npm run dev` передаёт переменную серверному процессу при запуске Node.js. Сертификат должен соответствовать имени хоста или IP из HTTPS issuer.
 
 При локальном запуске эти же параметры можно передать как переменные окружения. Без `OIDC_ISSUER` приложение запускается в локальном режиме.
+
+## Вход по ключу доступа
+
+Откройте приложение по HTTPS или на `localhost`. После входа через Keycloak выберите в меню «Добавить ключ доступа». При следующем входе нажмите «Войти по ключу доступа» и подтвердите вход способом, который предложит устройство. Дополнительная настройка Keycloak не требуется.
+
+После входа через Keycloak или ключ доступа сессия действует 30 минут и восстанавливается автоматически до 30 дней с момента входа. Сессии, созданные до миграции, сохраняют прежний срок действия.

@@ -21,6 +21,8 @@
     "@nestjs/platform-fastify": "11.2.10",
     "@satilian/router": "2.0.0",
     "@satilian/ui-kit": "1.0.0",
+    "@simplewebauthn/browser": "14.2.0",
+    "@simplewebauthn/server": "14.2.1",
     "fastify": "5.12.8",
     "openid-client": "6.9.0",
     "pg": "^8.23.1",
